@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>币安仓位计算器 · 风险管理专业版</title>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap');
+        body { font-family: 'Inter', system-ui, sans-serif; background: #0a0f1c; color: #e0e7ff; margin:0; padding:20px; }
+        .container { max-width: 780px; margin: 0 auto; background: #111827; border-radius: 20px; box-shadow: 0 20px 40px rgba(0,0,0,0.7); overflow: hidden; }
+        header { background: linear-gradient(90deg, #00d4ff, #0066ff); color:#000; padding:24px; text-align:center; font-size:26px; font-weight:700; }
+        .content { padding:30px; }
+        label { display:block; margin:18px 0 8px; font-weight:600; font-size:15px; }
+        input, select { width:100%; padding:14px; border-radius:12px; border:none; background:#1f2937; color:#fff; font-size:16px; }
+        .dual { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+        .toggle-group { display:flex; background:#1f2937; border-radius:12px; padding:4px; margin-bottom:20px; }
+        .toggle { flex:1; padding:14px; text-align:center; border-radius:10px; cursor:pointer; font-weight:600; }
+        .toggle.active { background:#00d4ff; color:#000; }
+        button { width:100%; padding:18px; margin-top:24px; background:#00d4ff; color:#000; font-size:19px; font-weight:700; border:none; border-radius:14px; cursor:pointer; }
+        button:hover { background:#00ffcc; }
+        .result { margin-top:28px; padding:24px; background:#1f2937; border-radius:16px; line-height:1.9; font-size:17px; }
+        .highlight { font-size:32px; color:#ffcc00; font-weight:700; }
+        .note { font-size:13px; color:#94a3b8; margin-top:20px; text-align:center; }
+    </style>
+</head>
+<body>
+<div class="container">
+    <header>📐 币安仓位计算器 · 风险管理专业版</header>
+    <div class="content">
+        
+        <label>交易方向</label>
+        <div class="toggle-group">
+            <div class="toggle active" id="longBtn" onclick="setDirection(0)">做多 Long</div>
+            <div class="toggle" id="shortBtn" onclick="setDirection(1)">做空 Short</div>
+        </div>
+
+        <div class="dual">
+            <div>
+                <label>开仓价格（USDT）</label>
+                <input type="number" id="entry" value="75600" step="1">
+            </div>
+            <div>
+                <label>固定止损金额（USDT）</label>
+                <input type="number" id="riskU" value="100" step="1">
+            </div>
+        </div>
+
+        <div class="dual">
+            <div>
+                <label>止损价格（Stop Loss）</label>
+                <input type="number" id="sl" value="74800" step="1">
+            </div>
+            <div>
+                <label>止盈价格（Take Profit，可选）</label>
+                <input type="number" id="tp" value="78000" step="1">
+            </div>
+        </div>
+
+        <label>开仓订单类型</label>
+        <select id="orderType">
+            <option value="taker">市价单 Taker（0.050%）</option>
+            <option value="maker">限价单 Maker（0.020%）</option>
+        </select>
+
+        <label>
+            <input type="checkbox" id="bnb" checked> 使用 BNB 支付手续费（10%折扣）
+        </label>
+
+        <button onclick="calculatePosition()">🚀 计算推荐开仓仓位</button>
+
+        <div class="result" id="result">
+            填写参数后点击按钮，系统会自动计算出考虑手续费后的最优仓位
+        </div>
+
+        <div class="note">
+            💡 基于币安USDT永续最新费率 • 已包含开仓+平仓往返手续费<br>
+            公式：仓位 = 固定止损U ÷ (价格距离 + 名义价值×往返费率)
+        </div>
+    </div>
+</div>
+
+<script>
+    let isLong = true;
+
+    function setDirection(n) {
+        isLong = n === 0;
+        document.getElementById('longBtn').classList.toggle('active', isLong);
+        document.getElementById('shortBtn').classList.toggle('active', !isLong);
+    }
+
+    async function getLivePrice() {
+        try {
+            const res = await fetch('https://fapi.binance.com/fapi/v1/ticker/price?symbol=BTCUSDT');
+            const data = await res.json();
+            document.getElementById('entry').value = parseFloat(data.price).toFixed(0);
+        } catch(e) {}
+    }
+
+    function calculatePosition() {
+        let entry = parseFloat(document.getElementById('entry').value);
+        let sl = parseFloat(document.getElementById('sl').value);
+        let riskU = parseFloat(document.getElementById('riskU').value);
+        let tp = parseFloat(document.getElementById('tp').value) || 0;
+
+        if (!entry || !sl || !riskU) return alert('请填写完整参数');
+
+        const delta = isLong ? (entry - sl) : (sl - entry);   // 止损价格距离
+        if (delta <= 0) return alert('止损价格设置错误');
+
+        const isTaker = document.getElementById('orderType').value === 'taker';
+        let feeRate = isTaker ? 0.0005 : 0.0002;              // 单边费率
+        if (document.getElementById('bnb').checked) feeRate *= 0.9;
+
+        const roundTripFeeRate = feeRate * 2;                  // 开仓+平仓往返
+
+        // 核心公式：仓位 = 固定风险 / (止损距离 + 开仓价格 × 往返费率)
+        const positionBTC = riskU / (delta + entry * roundTripFeeRate);
+
+        const notional = positionBTC * entry;
+        const openFee = notional * feeRate;
+        const closeFee = notional * feeRate;
+        const totalFee = openFee + closeFee;
+        const pnlAtSL = positionBTC * delta;
+        const actualMaxLoss = pnlAtSL + totalFee;
+
+        let rr = tp ? ((isLong ? (tp - entry) : (entry - tp)) / delta).toFixed(2) : '未设置';
+
+        document.getElementById('result').innerHTML = `
+            <strong>推荐开仓仓位：</strong><span class="highlight">${positionBTC.toFixed(4)} BTC</span><br>
+            <strong>名义价值：</strong>${notional.toFixed(2)} USDT<br><br>
+            <strong>止损距离：</strong>${delta.toFixed(0)} USDT<br>
+            <strong>本次开仓手续费：</strong>${openFee.toFixed(4)} USDT<br>
+            <strong>止损平仓手续费：</strong>${closeFee.toFixed(4)} USDT<br>
+            <strong>实际最大亏损（含手续费）：</strong><span style="color:#ff6666">${actualMaxLoss.toFixed(2)} USDT</span> ≈ 你设定的 ${riskU} USDT<br><br>
+            <strong>风险回报比 RR：</strong>${rr} : 1<br>
+            <small>（已精确考虑币安往返手续费）</small>
+        `;
+    }
+
+    // 页面加载自动获取最新价格
+    window.onload = () => {
+        getLivePrice();
+    };
+</script>
+</body>
+</html>
